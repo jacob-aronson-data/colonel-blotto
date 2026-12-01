@@ -16,6 +16,17 @@ except Exception as e:
 # Drop completely empty rows
 raw_df = raw_df.dropna(how="all")
 
+# Remove Google Forms Timestamp column so Player Name becomes column 0
+if "Timestamp" in raw_df.columns:
+    raw_df = raw_df.drop(columns=["Timestamp"])
+
+# Optional: if a player submits the form multiple times, keep only their latest submission
+raw_df = raw_df.drop_duplicates(subset=[raw_df.columns[0]], keep="last")
+
+# Ensure numeric scores for buildings 1-9
+for col in raw_df.columns[1:10]:
+    raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce").fillna(0)
+
 # Ensure numeric scores for buildings 1-9
 for col in raw_df.columns[1:10]:
     raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce").fillna(0)
