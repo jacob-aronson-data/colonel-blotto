@@ -5,7 +5,7 @@ import pandas as pd
 
 SHEET_ID = "1WiqeCTgi8VathQgTIDaBZHw0LfBuE3MNlB6s1hpc9SQ"
 # Replace with your Form Responses 1 gid if it is not the leftmost tab (e.g., "&gid=123456789")
-GID_PARAM = "119635171"
+GID_PARAM = "&gid=119635171"
 CSV_URL = f"https://docs.google.com/spreadsheets/d/{SHEET_ID}/export?format=csv{GID_PARAM}"
 
 try:
