@@ -24,7 +24,9 @@ raw_df = raw_df[raw_df.iloc[:, 0] != ""]
 raw_df = raw_df.drop_duplicates(subset=[raw_df.columns[0]], keep="last").reset_index(drop=True)
 
 # Automatically detect how many building columns exist (all columns after Player Name)
-num_buildings = len(raw_df.columns) - 1
+# Explicitly use the 10 building columns (ignores trailing notes, totals, or blank columns)
+num_buildings = 10
+raw_df = raw_df.iloc[:, : num_buildings + 1]
 
 # Ensure numeric troop allocations for all buildings
 for col in raw_df.columns[1 : num_buildings + 1]:
