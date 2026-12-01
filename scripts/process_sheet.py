@@ -23,27 +23,21 @@ raw_df.iloc[:, 0] = raw_df.iloc[:, 0].astype(str).str.strip()
 raw_df = raw_df[raw_df.iloc[:, 0] != ""]
 raw_df = raw_df.drop_duplicates(subset=[raw_df.columns[0]], keep="last").reset_index(drop=True)
 
-# Ensure numeric troop allocations for Buildings 1-9
-for col in raw_df.columns[1:10]:
+# Automatically detect how many building columns exist (all columns after Player Name)
+num_buildings = len(raw_df.columns) - 1
+
+# Ensure numeric troop allocations for all buildings
+for col in raw_df.columns[1 : num_buildings + 1]:
     raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce").fillna(0)
 
-# Store each player's 9-building lineup
-lineups = {}
-for _, row in raw_df.iterrows():
-    player = row.iloc[0]
-    lineups[player] = [
-        int(row.iloc[b]) if float(row.iloc[b]).is_integer() else round(float(row.iloc[b]), 2)
-        for b in range(1, 10)
-    ]
-
-# Build every individual Battle (player1 vs player2 at building 1..9)
+# Build every individual Battle (player1 vs player2 at building 1..N)
 split = raw_df.values.tolist()
 matchups = [["player1", "player2", "building", "score1", "score2"]]
 
 for row1 in split:
     for row2 in split:
         if row1[0] != row2[0]:
-            for building in range(1, 10):
+            for building in range(1, num_buildings + 1):
                 matchups.append([row1[0], row2[0], building, row1[building], row2[building]])
 
 matchups_df = pd.DataFrame(matchups[1:], columns=matchups[0])
@@ -74,23 +68,17 @@ standings_df = (
 
 standings_list = []
 for _, r in standings_df.iterrows():
-    total_wars = r["war_win"] + r["war_draw"] + r["war_loss"]
-    war_pct = round(((r["war_win"] + 0.5 * r["war_draw"]) / total_wars * 100), 1) if total_wars > 0 else 0.0
     standings_list.append({
         "player": r["player1"],
         "war_w": int(r["war_win"]),
         "war_d": int(r["war_draw"]),
         "war_l": int(r["war_loss"]),
-        "war_pct": war_pct,
         "battle_record": f"{int(r['b_win'])}–{int(r['b_draw'])}–{int(r['b_loss'])}",
-        "b_w": int(r["b_win"]),
-        "b_d": int(r["b_draw"]),
-        "b_l": int(r["b_loss"]),
     })
 
 ordered_players = [s["player"] for s in standings_list]
 
-# 3. BUILDING HEATMAP DATA (Win % at each building 1-9)
+# 3. BUILDING HEATMAP DATA (Win % at each building 1..N — no troop counts exposed)
 bldg_df = (
     matchups_df.groupby(["player1", "building"], as_index=False)[["b_win", "b_draw", "b_loss"]]
     .sum()
@@ -100,7 +88,7 @@ heatmap_rows = []
 for player in ordered_players:
     p_sub = bldg_df[bldg_df["player1"] == player].set_index("building")
     buildings_data = []
-    for b in range(1, 10):
+    for b in range(1, num_buildings + 1):
         if b in p_sub.index:
             w = int(p_sub.loc[b, "b_win"])
             d = int(p_sub.loc[b, "b_draw"])
@@ -114,19 +102,34 @@ for player in ordered_players:
             "building": b,
             "win_pct": win_pct,
             "record": f"{w}–{d}–{l}",
-            "troops": lineups[player][b - 1]
         })
     heatmap_rows.append({
         "player": player,
         "buildings": buildings_data
     })
 
+# 4. SPOILER-FREE WAR MATRIX (Outcome & battle count per pair, without troop numbers)
+war_lookup = {}
+for _, r in wars.iterrows():
+    p1, p2 = r["player1"], r["player2"]
+    if r["war_win"] == 1:
+        outcome = "W"
+    elif r["war_loss"] == 1:
+        outcome = "L"
+    else:
+        outcome = "D"
+    war_lookup.setdefault(p1, {})[p2] = {
+        "outcome": outcome,
+        "score": f"{int(r['b_win'])}–{int(r['b_draw'])}–{int(r['b_loss'])}"
+    }
+
 payload = {
     "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+    "num_buildings": num_buildings,
     "players": ordered_players,
     "standings": standings_list,
     "heatmap": heatmap_rows,
-    "lineups": lineups
+    "war_matrix": war_lookup,
 }
 
 html_template = f"""<!DOCTYPE html>
@@ -149,10 +152,10 @@ html_template = f"""<!DOCTYPE html>
     <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-slate-200">
       <div>
         <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">Colonel Blotto Game Results</h1>
-        <p class="text-sm text-slate-500 mt-1">Round-robin tournament standings, building dominance, and head-to-head war breakdowns &bull; Updated <span id="updated-at"></span></p>
+        <p class="text-sm text-slate-500 mt-1">Round-robin tournament standings and building dominance &bull; Updated <span id="updated-at"></span></p>
       </div>
 
-      <!-- Methodology Dropdown / Popover -->
+      <!-- Methodology Popover -->
       <div class="relative inline-block text-left">
         <button id="info-btn" type="button"
           class="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg shadow-xs hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500">
@@ -171,15 +174,15 @@ html_template = f"""<!DOCTYPE html>
           </div>
           <div>
             <p class="font-medium text-slate-800">1. Battles (Individual Buildings)</p>
-            <p class="text-xs leading-relaxed mt-0.5">Each player faces every other player across 9 buildings. On a given building, whoever committed more troops wins the <strong>Battle</strong>. Equal troops result in a <strong>Battle Draw</strong>.</p>
+            <p class="text-xs leading-relaxed mt-0.5">Each player faces every other player across all <span id="rules-bldg-count"></span> buildings. On a given building, whoever committed more troops wins the <strong>Battle</strong>. Equal troops result in a <strong>Battle Draw</strong>.</p>
           </div>
           <div>
             <p class="font-medium text-slate-800">2. Wars (Head-to-Head Matchups)</p>
-            <p class="text-xs leading-relaxed mt-0.5">The 9 battles between two specific players form a <strong>War</strong>. Whoever wins more battles wins the War (e.g., 5–3–1). Equal battle wins result in a <strong>War Draw</strong>.</p>
+            <p class="text-xs leading-relaxed mt-0.5">The full set of battles between two specific players forms a <strong>War</strong>. Whoever wins more battles wins the War. Equal battle wins result in a <strong>War Draw</strong>.</p>
           </div>
           <div>
             <p class="font-medium text-slate-800">3. Standings &amp; Heatmap Win %</p>
-            <p class="text-xs leading-relaxed mt-0.5">Standings sort by <strong>War Wins</strong> (tie-breakers: War Draws, then Total Battle Wins). Heatmap percentages count a win as 100% and a draw as 50%.</p>
+            <p class="text-xs leading-relaxed mt-0.5">Standings sort by <strong>War Wins</strong> (tie-breakers: War Draws, then Total Battle Wins). Heatmap percentages count a win as 100% and a draw as 50%. Exact troop allocations remain hidden.</p>
           </div>
         </div>
       </div>
@@ -216,7 +219,7 @@ html_template = f"""<!DOCTYPE html>
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
           <div>
             <h2 class="text-base font-semibold text-slate-900">Building Win Rate Heatmap</h2>
-            <p class="text-xs text-slate-500">Win % per building across all opponents (hover cells for Battle W–D–L &amp; troops)</p>
+            <p class="text-xs text-slate-500">Win % per building across all opponents (hover cells for Battle W–D–L)</p>
           </div>
           <div class="flex items-center gap-1.5 text-[11px] text-slate-500">
             <span>0%</span>
@@ -230,17 +233,8 @@ html_template = f"""<!DOCTYPE html>
         <div class="overflow-x-auto flex-1">
           <table class="w-full text-center border-collapse">
             <thead>
-              <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr id="heatmap-header" class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <th class="py-2.5 pr-3 text-left">Player</th>
-                <th class="py-2.5 px-1">Bldg 1</th>
-                <th class="py-2.5 px-1">Bldg 2</th>
-                <th class="py-2.5 px-1">Bldg 3</th>
-                <th class="py-2.5 px-1">Bldg 4</th>
-                <th class="py-2.5 px-1">Bldg 5</th>
-                <th class="py-2.5 px-1">Bldg 6</th>
-                <th class="py-2.5 px-1">Bldg 7</th>
-                <th class="py-2.5 px-1">Bldg 8</th>
-                <th class="py-2.5 px-1">Bldg 9</th>
               </tr>
             </thead>
             <tbody id="heatmap-body" class="divide-y divide-slate-100 text-xs"></tbody>
@@ -250,45 +244,29 @@ html_template = f"""<!DOCTYPE html>
 
     </div>
 
-    <!-- Bottom Row: Interactive War Inspector -->
+    <!-- Bottom Row: Spoiler-Free Head-to-Head War Results Matrix -->
     <section class="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-slate-100">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
         <div>
-          <h2 class="text-base font-semibold text-slate-900">Head-to-Head War Inspector</h2>
-          <p class="text-xs text-slate-500">Select two players to inspect how each of the 9 building battles played out</p>
+          <h2 class="text-base font-semibold text-slate-900">Head-to-Head War Results</h2>
+          <p class="text-xs text-slate-500">Read across each row to see how that player fared against each opponent (Battle W–D–L)</p>
         </div>
-
-        <!-- Player Selectors -->
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-          <select id="player1-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
-          
-          <button id="swap-btn" type="button" title="Swap Players"
-            class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
-            </svg>
-          </button>
-
-          <select id="player2-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+        <div class="flex items-center gap-2">
+          <label for="highlight-select" class="text-xs font-medium text-slate-500">Highlight Player:</label>
+          <select id="highlight-select" class="text-xs font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <option value="">All Players</option>
+          </select>
         </div>
       </div>
 
-      <!-- War Outcome Summary Banner -->
-      <div id="war-summary" class="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"></div>
-
-      <!-- 9-Building Battle Breakdown Table -->
-      <div class="overflow-x-auto mt-4">
-        <table class="w-full text-sm text-left border-collapse">
+      <div class="overflow-x-auto">
+        <table class="w-full text-center border-collapse text-xs">
           <thead>
-            <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              <th class="py-2.5 px-3">Building</th>
-              <th id="th-p1" class="py-2.5 px-3 text-right">Player 1 Troops</th>
-              <th id="th-p2" class="py-2.5 px-3 text-right">Player 2 Troops</th>
-              <th class="py-2.5 px-3 text-center">Margin</th>
-              <th class="py-2.5 px-3 text-right">Battle Winner</th>
+            <tr id="matrix-header" class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <th class="py-2.5 pr-3 text-left">Player \ Opponent</th>
             </tr>
           </thead>
-          <tbody id="war-battles-body" class="divide-y divide-slate-100"></tbody>
+          <tbody id="matrix-body" class="divide-y divide-slate-100"></tbody>
         </table>
       </div>
     </section>
@@ -299,6 +277,7 @@ html_template = f"""<!DOCTYPE html>
     const DATA = {json.dumps(payload)};
 
     document.getElementById("updated-at").textContent = DATA.updated_at;
+    document.getElementById("rules-bldg-count").textContent = DATA.num_buildings;
 
     // Popover toggle
     const infoBtn = document.getElementById("info-btn");
@@ -321,6 +300,7 @@ html_template = f"""<!DOCTYPE html>
     DATA.standings.forEach((row, idx) => {{
       const tr = document.createElement("tr");
       tr.className = "hover:bg-slate-50 transition";
+      tr.dataset.player = row.player;
       tr.innerHTML = `
         <td class="py-2.5 pr-2 font-medium text-slate-400">${{idx + 1}}</td>
         <td class="py-2.5 px-2 font-semibold text-slate-900">${{row.player}}</td>
@@ -332,7 +312,15 @@ html_template = f"""<!DOCTYPE html>
       standingsBody.appendChild(tr);
     }});
 
-    // Helper for heatmap cell color
+    // Dynamically populate Building Heatmap Headers (1..N)
+    const heatmapHeader = document.getElementById("heatmap-header");
+    for (let b = 1; b <= DATA.num_buildings; b++) {{
+      const th = document.createElement("th");
+      th.className = "py-2.5 px-1";
+      th.textContent = `Bldg ${{b}}`;
+      heatmapHeader.appendChild(th);
+    }}
+
     function getHeatmapStyle(pct) {{
       if (pct >= 80) return "bg-emerald-500 text-white font-semibold";
       if (pct >= 60) return "bg-emerald-200 text-emerald-950 font-medium";
@@ -341,17 +329,18 @@ html_template = f"""<!DOCTYPE html>
       return "bg-rose-200 text-rose-950 font-medium";
     }}
 
-    // Render Heatmap Table
+    // Render Heatmap Table (No troop counts exposed)
     const heatmapBody = document.getElementById("heatmap-body");
     DATA.heatmap.forEach((row) => {{
       const tr = document.createElement("tr");
-      tr.className = "hover:bg-slate-50/70";
+      tr.className = "hover:bg-slate-50/70 transition";
+      tr.dataset.player = row.player;
       let cellsHtml = `<td class="py-2 pr-3 text-left font-semibold text-slate-800 whitespace-nowrap">${{row.player}}</td>`;
       row.buildings.forEach((b) => {{
         const style = getHeatmapStyle(b.win_pct);
         cellsHtml += `
           <td class="p-1">
-            <div title="${{row.player}} • Bldg ${{b.building}}: ${{b.win_pct}}% (${{b.record}}) | Committed: ${{b.troops}} troops"
+            <div title="${{row.player}} • Bldg ${{b.building}}: ${{b.win_pct}}% Battle Win Rate (${{b.record}})"
                  class="py-1.5 px-1 rounded-md ${{style}} cursor-default transition">
               ${{Math.round(b.win_pct)}}%
             </div>
@@ -362,106 +351,64 @@ html_template = f"""<!DOCTYPE html>
       heatmapBody.appendChild(tr);
     }});
 
-    // Populate Interactive War Inspector Dropdowns
-    const p1Select = document.getElementById("player1-select");
-    const p2Select = document.getElementById("player2-select");
+    // Render Spoiler-Free Head-to-Head War Matrix
+    const matrixHeader = document.getElementById("matrix-header");
+    const matrixBody = document.getElementById("matrix-body");
+    const highlightSelect = document.getElementById("highlight-select");
 
-    DATA.players.forEach((p, idx) => {{
-      const opt1 = new Option(p, p);
-      const opt2 = new Option(p, p);
-      p1Select.add(opt1);
-      p2Select.add(opt2);
+    DATA.players.forEach((p) => {{
+      const th = document.createElement("th");
+      th.className = "py-2.5 px-2 whitespace-nowrap";
+      th.textContent = p;
+      matrixHeader.appendChild(th);
+
+      highlightSelect.add(new Option(p, p));
     }});
 
-    if (DATA.players.length >= 2) {{
-      p1Select.selectedIndex = 0;
-      p2Select.selectedIndex = 1;
-    }}
+    DATA.players.forEach((p1) => {{
+      const tr = document.createElement("tr");
+      tr.className = "transition";
+      tr.dataset.player = p1;
+      let rowHtml = `<td class="py-2.5 pr-3 text-left font-semibold text-slate-800 whitespace-nowrap">${{p1}}</td>`;
 
-    function renderWar() {{
-      const p1 = p1Select.value;
-      const p2 = p2Select.value;
-      const summaryEl = document.getElementById("war-summary");
-      const battlesBody = document.getElementById("war-battles-body");
-
-      document.getElementById("th-p1").textContent = `${{p1}} Troops`;
-      document.getElementById("th-p2").textContent = `${{p2}} Troops`;
-
-      if (p1 === p2) {{
-        summaryEl.innerHTML = `<span class="text-sm font-medium text-slate-600">Select two different players to inspect their War results.</span>`;
-        battlesBody.innerHTML = "";
-        return;
-      }}
-
-      const l1 = DATA.lineups[p1];
-      const l2 = DATA.lineups[p2];
-      let w1 = 0, w2 = 0, draws = 0;
-      let rowsHtml = "";
-
-      for (let i = 0; i < 9; i++) {{
-        const t1 = l1[i];
-        const t2 = l2[i];
-        const diff = t1 - t2;
-        let winnerBadge = "";
-        let p1Class = "text-slate-700";
-        let p2Class = "text-slate-700";
-
-        if (t1 > t2) {{
-          w1++;
-          p1Class = "font-bold text-emerald-700";
-          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">${{p1}}</span>`;
-        }} else if (t2 > t1) {{
-          w2++;
-          p2Class = "font-bold text-indigo-700";
-          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">${{p2}}</span>`;
+      DATA.players.forEach((p2) => {{
+        if (p1 === p2) {{
+          rowHtml += `<td class="p-1.5 text-slate-300 font-mono">—</td>`;
         }} else {{
-          draws++;
-          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">Draw</span>`;
+          const res = DATA.war_matrix[p1][p2];
+          let badgeStyle = "bg-slate-100 text-slate-700";
+          if (res.outcome === "W") badgeStyle = "bg-emerald-100 text-emerald-800 font-semibold";
+          if (res.outcome === "L") badgeStyle = "bg-rose-100 text-rose-800";
+          rowHtml += `
+            <td class="p-1">
+              <span title="${{p1}} vs ${{p2}}: ${{res.outcome}} (${{res.score}})"
+                    class="inline-block px-2 py-1 rounded-md font-mono text-[11px] ${{badgeStyle}}">
+                ${{res.outcome}} ${{res.score}}
+              </span>
+            </td>
+          `;
         }}
+      }});
 
-        const marginText = diff === 0 ? "0" : (diff > 0 ? `+${{diff}}` : `${{diff}}`);
-
-        rowsHtml += `
-          <tr class="hover:bg-slate-50">
-            <td class="py-2.5 px-3 font-medium text-slate-800">Building ${{i + 1}}</td>
-            <td class="py-2.5 px-3 text-right font-mono ${{p1Class}}">${{t1}}</td>
-            <td class="py-2.5 px-3 text-right font-mono ${{p2Class}}">${{t2}}</td>
-            <td class="py-2.5 px-3 text-center font-mono text-xs text-slate-500">${{marginText}}</td>
-            <td class="py-2.5 px-3 text-right">${{winnerBadge}}</td>
-          </tr>
-        `;
-      }}
-
-      battlesBody.innerHTML = rowsHtml;
-
-      let headline = "";
-      if (w1 > w2) {{
-        headline = `<span class="font-bold text-emerald-700">${{p1}}</span> wins the War against <span class="font-semibold text-slate-800">${{p2}}</span>`;
-      }} else if (w2 > w1) {{
-        headline = `<span class="font-bold text-indigo-700">${{p2}}</span> wins the War against <span class="font-semibold text-slate-800">${{p1}}</span>`;
-      }} else {{
-        headline = `<span class="font-semibold text-slate-800">${{p1}}</span> and <span class="font-semibold text-slate-800">${{p2}}</span> tied the War`;
-      }}
-
-      summaryEl.innerHTML = `
-        <div class="text-sm text-slate-700">${{headline}}</div>
-        <div class="flex items-center gap-4 text-xs font-semibold">
-          <span class="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-slate-800">Battle Score: ${{w1}}–${{draws}}–${{w2}}</span>
-          <span class="text-slate-500">Total Troops: ${{l1.reduce((a,b)=>a+b,0)}} vs ${{l2.reduce((a,b)=>a+b,0)}}</span>
-        </div>
-      `;
-    }}
-
-    p1Select.addEventListener("change", renderWar);
-    p2Select.addEventListener("change", renderWar);
-    document.getElementById("swap-btn").addEventListener("click", () => {{
-      const tmp = p1Select.value;
-      p1Select.value = p2Select.value;
-      p2Select.value = tmp;
-      renderWar();
+      tr.innerHTML = rowHtml;
+      matrixBody.appendChild(tr);
     }});
 
-    renderWar();
+    // Interactive Highlight Filter across all 3 tables
+    highlightSelect.addEventListener("change", () => {{
+      const selected = highlightSelect.value;
+      document.querySelectorAll("tbody tr[data-player]").forEach((tr) => {{
+        if (!selected) {{
+          tr.classList.remove("opacity-35", "bg-indigo-50/60");
+        }} else if (tr.dataset.player === selected) {{
+          tr.classList.remove("opacity-35");
+          tr.classList.add("bg-indigo-50/60");
+        }} else {{
+          tr.classList.remove("bg-indigo-50/60");
+          tr.classList.add("opacity-35");
+        }}
+      }});
+    }});
   </script>
 </body>
 </html>
@@ -471,4 +418,4 @@ os.makedirs("docs", exist_ok=True)
 with open("docs/index.html", "w", encoding="utf-8") as f:
     f.write(html_template)
 
-print("Successfully generated docs/index.html")
+print(f"Successfully generated docs/index.html across {num_buildings} buildings.")
