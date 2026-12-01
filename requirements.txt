@@ -1,4 +1,4 @@
 pandas
-gspread
-google-auth
 tabulate
+matplotlib
+seaborn
