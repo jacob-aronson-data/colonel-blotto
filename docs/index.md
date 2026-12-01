@@ -1,24 +1,32 @@
-# Live Data Report
+# Colonel Blotto Results
 
-*Last updated automatically via GitHub Actions.*
+*Automatically updated via GitHub Actions.*
 
-| player1   | player2   |   building |   score1 |   score2 |
-|:----------|:----------|-----------:|---------:|---------:|
-| jacob     | sam       |          1 |        3 |        4 |
-| jacob     | sam       |          2 |        3 |        4 |
-| jacob     | sam       |          3 |        3 |        4 |
-| jacob     | sam       |          4 |        3 |        4 |
-| jacob     | sam       |          5 |        3 |        4 |
-| jacob     | sam       |          6 |        3 |        4 |
-| jacob     | sam       |          7 |        3 |        4 |
-| jacob     | sam       |          8 |        3 |        4 |
-| jacob     | sam       |          9 |        3 |        4 |
-| sam       | jacob     |          1 |        4 |        3 |
-| sam       | jacob     |          2 |        4 |        3 |
-| sam       | jacob     |          3 |        4 |        3 |
-| sam       | jacob     |          4 |        4 |        3 |
-| sam       | jacob     |          5 |        4 |        3 |
-| sam       | jacob     |          6 |        4 |        3 |
-| sam       | jacob     |          7 |        4 |        3 |
-| sam       | jacob     |          8 |        4 |        3 |
-| sam       | jacob     |          9 |        4 |        3 |
+## Overall Standings
+
+![Overall Match Wins](standings.png)
+
+| Player   |   Match W |   Match L |   Match T |   Bldg W |   Bldg L |   Bldg T |   Win % |
+|:---------|----------:|----------:|----------:|---------:|---------:|---------:|--------:|
+| sam      |         1 |         0 |         0 |        9 |        0 |        0 |     100 |
+| jacob    |         0 |         1 |         0 |        0 |        9 |        0 |       0 |
+
+---
+
+## Performance by Building (W-L-T)
+
+![Building Win Rate Heatmap](buildings_heatmap.png)
+
+| Player   | Bldg 1   | Bldg 2   | Bldg 3   | Bldg 4   | Bldg 5   | Bldg 6   | Bldg 7   | Bldg 8   | Bldg 9   |
+|:---------|:---------|:---------|:---------|:---------|:---------|:---------|:---------|:---------|:---------|
+| sam      | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    | 1-0-0    |
+| jacob    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    | 0-1-0    |
+
+---
+
+## Head-to-Head Matchup Matrix (Buildings W-L-T)
+
+| Player \ Opponent   | jacob   | sam   |
+|:--------------------|:--------|:------|
+| jacob               | -       | 0-9-0 |
+| sam                 | 9-0-0   | -     |
