@@ -23,7 +23,6 @@ raw_df.iloc[:, 0] = raw_df.iloc[:, 0].astype(str).str.strip()
 raw_df = raw_df[raw_df.iloc[:, 0] != ""]
 raw_df = raw_df.drop_duplicates(subset=[raw_df.columns[0]], keep="last").reset_index(drop=True)
 
-# Automatically detect how many building columns exist (all columns after Player Name)
 # Explicitly use the 10 building columns (ignores trailing notes, totals, or blank columns)
 num_buildings = 10
 raw_df = raw_df.iloc[:, : num_buildings + 1]
@@ -31,6 +30,15 @@ raw_df = raw_df.iloc[:, : num_buildings + 1]
 # Ensure numeric troop allocations for all buildings
 for col in raw_df.columns[1 : num_buildings + 1]:
     raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce").fillna(0)
+
+# Store each player's 10-building lineup for the gated War Inspector
+lineups = {}
+for _, row in raw_df.iterrows():
+    player = row.iloc[0]
+    lineups[player] = [
+        int(row.iloc[b]) if float(row.iloc[b]).is_integer() else round(float(row.iloc[b]), 2)
+        for b in range(1, num_buildings + 1)
+    ]
 
 # Build every individual Battle (player1 vs player2 at building 1..N)
 split = raw_df.values.tolist()
@@ -132,6 +140,7 @@ payload = {
     "standings": standings_list,
     "heatmap": heatmap_rows,
     "war_matrix": war_lookup,
+    "lineups": lineups,
 }
 
 html_template = f"""<!DOCTYPE html>
@@ -184,7 +193,7 @@ html_template = f"""<!DOCTYPE html>
           </div>
           <div>
             <p class="font-medium text-slate-800">3. Standings &amp; Heatmap Win %</p>
-            <p class="text-xs leading-relaxed mt-0.5">Standings sort by <strong>War Wins</strong> (tie-breakers: War Draws, then Total Battle Wins). Heatmap percentages count a win as 100% and a draw as 50%. Exact troop allocations remain hidden.</p>
+            <p class="text-xs leading-relaxed mt-0.5">Standings sort by <strong>War Wins</strong> (tie-breakers: War Draws, then Total Battle Wins). Heatmap percentages count a win as 100% and a draw as 50%.</p>
           </div>
         </div>
       </div>
@@ -246,7 +255,7 @@ html_template = f"""<!DOCTYPE html>
 
     </div>
 
-    <!-- Bottom Row: Spoiler-Free Head-to-Head War Results Matrix -->
+    <!-- Middle Row: Spoiler-Free Head-to-Head War Results Matrix -->
     <section class="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
         <div>
@@ -273,6 +282,84 @@ html_template = f"""<!DOCTYPE html>
       </div>
     </section>
 
+    <!-- Bottom Row: Shame-Gated Head-to-Head War Inspector -->
+    <section class="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
+      
+      <!-- Honor-System Shame Gate (Shown by Default) -->
+      <div id="shame-gate" class="bg-amber-50/80 border-2 border-dashed border-amber-300 rounded-xl p-6 sm:p-8 text-center max-w-2xl mx-auto my-2">
+        <div class="inline-flex items-center justify-center w-12 h-12 rounded-full bg-amber-100 text-amber-700 mb-3">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+          </svg>
+        </div>
+        <h3 class="text-lg font-bold text-slate-900">Hold It Right There, Commander.</h3>
+        <p class="text-sm text-slate-700 mt-2 leading-relaxed">
+          The <strong>Head-to-Head War Inspector</strong> below reveals everyone's exact troop allocations across all <span id="gate-bldg-count"></span> buildings.
+        </p>
+        <p class="text-sm font-medium text-amber-900 mt-2">
+          If you haven't submitted your lineup yet, peeking is a coward's move and brings permanent dishonor to your regiment.
+        </p>
+        <div class="mt-5 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <button id="unlock-spoilers-btn" type="button"
+            class="px-4 py-2.5 text-xs sm:text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs transition cursor-pointer">
+            I swear I already submitted (or I have zero shame — show me)
+          </button>
+        </div>
+      </div>
+
+      <!-- Actual War Inspector (Hidden until unlocked) -->
+      <div id="war-inspector-content" class="hidden">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-slate-100">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-base font-semibold text-slate-900">Head-to-Head War Inspector</h2>
+              <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide rounded-full bg-amber-100 text-amber-800">Spoilers Unlocked</span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">Select two players to inspect exact troop allocations across every building battle</p>
+          </div>
+
+          <!-- Player Selectors & Re-lock Button -->
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <select id="player1-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            
+            <button id="swap-btn" type="button" title="Swap Players"
+              class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
+              </svg>
+            </button>
+
+            <select id="player2-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+
+            <button id="relock-spoilers-btn" type="button"
+              class="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 transition">
+              Hide Spoilers
+            </button>
+          </div>
+        </div>
+
+        <!-- War Outcome Summary Banner -->
+        <div id="war-summary" class="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"></div>
+
+        <!-- N-Building Battle Breakdown Table -->
+        <div class="overflow-x-auto mt-4">
+          <table class="w-full text-sm text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <th class="py-2.5 px-3">Building</th>
+                <th id="th-p1" class="py-2.5 px-3 text-right">Player 1 Troops</th>
+                <th id="th-p2" class="py-2.5 px-3 text-right">Player 2 Troops</th>
+                <th class="py-2.5 px-3 text-center">Margin</th>
+                <th class="py-2.5 px-3 text-right">Battle Winner</th>
+              </tr>
+            </thead>
+            <tbody id="war-battles-body" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+
+    </section>
+
   </div>
 
   <script>
@@ -280,6 +367,7 @@ html_template = f"""<!DOCTYPE html>
 
     document.getElementById("updated-at").textContent = DATA.updated_at;
     document.getElementById("rules-bldg-count").textContent = DATA.num_buildings;
+    document.getElementById("gate-bldg-count").textContent = DATA.num_buildings;
 
     // Popover toggle
     const infoBtn = document.getElementById("info-btn");
@@ -295,6 +383,18 @@ html_template = f"""<!DOCTYPE html>
       if (!infoPopover.contains(e.target) && e.target !== infoBtn) {{
         infoPopover.classList.add("hidden");
       }}
+    }});
+
+    // Shame Gate Toggle
+    const shameGate = document.getElementById("shame-gate");
+    const warInspectorContent = document.getElementById("war-inspector-content");
+    document.getElementById("unlock-spoilers-btn").addEventListener("click", () => {{
+      shameGate.classList.add("hidden");
+      warInspectorContent.classList.remove("hidden");
+    }});
+    document.getElementById("relock-spoilers-btn").addEventListener("click", () => {{
+      warInspectorContent.classList.add("hidden");
+      shameGate.classList.remove("hidden");
     }});
 
     // Render Standings Table
@@ -331,7 +431,7 @@ html_template = f"""<!DOCTYPE html>
       return "bg-rose-200 text-rose-950 font-medium";
     }}
 
-    // Render Heatmap Table (No troop counts exposed)
+    // Render Heatmap Table
     const heatmapBody = document.getElementById("heatmap-body");
     DATA.heatmap.forEach((row) => {{
       const tr = document.createElement("tr");
@@ -396,7 +496,7 @@ html_template = f"""<!DOCTYPE html>
       matrixBody.appendChild(tr);
     }});
 
-    // Interactive Highlight Filter across all 3 tables
+    // Interactive Highlight Filter across top 3 tables
     highlightSelect.addEventListener("change", () => {{
       const selected = highlightSelect.value;
       document.querySelectorAll("tbody tr[data-player]").forEach((tr) => {{
@@ -411,6 +511,105 @@ html_template = f"""<!DOCTYPE html>
         }}
       }});
     }});
+
+    // Populate Interactive War Inspector Dropdowns
+    const p1Select = document.getElementById("player1-select");
+    const p2Select = document.getElementById("player2-select");
+
+    DATA.players.forEach((p) => {{
+      p1Select.add(new Option(p, p));
+      p2Select.add(new Option(p, p));
+    }});
+
+    if (DATA.players.length >= 2) {{
+      p1Select.selectedIndex = 0;
+      p2Select.selectedIndex = 1;
+    }}
+
+    function renderWar() {{
+      const p1 = p1Select.value;
+      const p2 = p2Select.value;
+      const summaryEl = document.getElementById("war-summary");
+      const battlesBody = document.getElementById("war-battles-body");
+
+      document.getElementById("th-p1").textContent = `${{p1}} Troops`;
+      document.getElementById("th-p2").textContent = `${{p2}} Troops`;
+
+      if (p1 === p2) {{
+        summaryEl.innerHTML = `<span class="text-sm font-medium text-slate-600">Select two different players to inspect their War results.</span>`;
+        battlesBody.innerHTML = "";
+        return;
+      }}
+
+      const l1 = DATA.lineups[p1];
+      const l2 = DATA.lineups[p2];
+      let w1 = 0, w2 = 0, draws = 0;
+      let rowsHtml = "";
+
+      for (let i = 0; i < DATA.num_buildings; i++) {{
+        const t1 = l1[i];
+        const t2 = l2[i];
+        const diff = t1 - t2;
+        let winnerBadge = "";
+        let p1Class = "text-slate-700";
+        let p2Class = "text-slate-700";
+
+        if (t1 > t2) {{
+          w1++;
+          p1Class = "font-bold text-emerald-700";
+          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">${{p1}}</span>`;
+        }} else if (t2 > t1) {{
+          w2++;
+          p2Class = "font-bold text-indigo-700";
+          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">${{p2}}</span>`;
+        }} else {{
+          draws++;
+          winnerBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">Draw</span>`;
+        }}
+
+        const marginText = diff === 0 ? "0" : (diff > 0 ? `+${{diff}}` : `${{diff}}`);
+
+        rowsHtml += `
+          <tr class="hover:bg-slate-50">
+            <td class="py-2.5 px-3 font-medium text-slate-800">Building ${{i + 1}}</td>
+            <td class="py-2.5 px-3 text-right font-mono ${{p1Class}}">${{t1}}</td>
+            <td class="py-2.5 px-3 text-right font-mono ${{p2Class}}">${{t2}}</td>
+            <td class="py-2.5 px-3 text-center font-mono text-xs text-slate-500">${{marginText}}</td>
+            <td class="py-2.5 px-3 text-right">${{winnerBadge}}</td>
+          </tr>
+        `;
+      }}
+
+      battlesBody.innerHTML = rowsHtml;
+
+      let headline = "";
+      if (w1 > w2) {{
+        headline = `<span class="font-bold text-emerald-700">${{p1}}</span> wins the War against <span class="font-semibold text-slate-800">${{p2}}</span>`;
+      }} else if (w2 > w1) {{
+        headline = `<span class="font-bold text-indigo-700">${{p2}}</span> wins the War against <span class="font-semibold text-slate-800">${{p1}}</span>`;
+      }} else {{
+        headline = `<span class="font-semibold text-slate-800">${{p1}}</span> and <span class="font-semibold text-slate-800">${{p2}}</span> tied the War`;
+      }}
+
+      summaryEl.innerHTML = `
+        <div class="text-sm text-slate-700">${{headline}}</div>
+        <div class="flex items-center gap-4 text-xs font-semibold">
+          <span class="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-slate-800">Battle Score: ${{w1}}–${{draws}}–${{w2}}</span>
+          <span class="text-slate-500">Total Troops: ${{l1.reduce((a,b)=>a+b,0)}} vs ${{l2.reduce((a,b)=>a+b,0)}}</span>
+        </div>
+      `;
+    }}
+
+    p1Select.addEventListener("change", renderWar);
+    p2Select.addEventListener("change", renderWar);
+    document.getElementById("swap-btn").addEventListener("click", () => {{
+      const tmp = p1Select.value;
+      p1Select.value = p2Select.value;
+      p2Select.value = tmp;
+      renderWar();
+    }});
+
+    renderWar();
   </script>
 </body>
 </html>
