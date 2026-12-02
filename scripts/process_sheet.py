@@ -31,7 +31,7 @@ raw_df = raw_df.iloc[:, : num_buildings + 1]
 for col in raw_df.columns[1 : num_buildings + 1]:
     raw_df[col] = pd.to_numeric(raw_df[col], errors="coerce").fillna(0)
 
-# Store each player's 10-building lineup for the gated War Inspector
+# Store each player's 10-building lineup for the gated spoiler visualizations
 lineups = {}
 for _, row in raw_df.iterrows():
     player = row.iloc[0]
@@ -150,6 +150,7 @@ html_template = f"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Colonel Blotto Game Results</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     body {{ font-family: 'Inter', sans-serif; background-color: #f8fafc; color: #0f172a; }}
@@ -282,7 +283,7 @@ html_template = f"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- Bottom Row: Shame-Gated Head-to-Head War Inspector -->
+    <!-- Bottom Row: Shame-Gated Spoiler Zone (Charts + Head-to-Head War Inspector) -->
     <section class="mt-6 bg-white border border-slate-200 rounded-xl p-5 sm:p-6">
       
       <!-- Honor-System Shame Gate (Shown by Default) -->
@@ -294,7 +295,7 @@ html_template = f"""<!DOCTYPE html>
         </div>
         <h3 class="text-lg font-bold text-slate-900">Hold It Right There, Commander.</h3>
         <p class="text-sm text-slate-700 mt-2 leading-relaxed">
-          The <strong>Head-to-Head War Inspector</strong> below reveals everyone's exact troop allocations across all <span id="gate-bldg-count"></span> buildings.
+          The <strong>Troop Distribution Charts</strong> and <strong>Head-to-Head War Inspector</strong> below reveal everyone's exact troop allocations across all <span id="gate-bldg-count"></span> buildings.
         </p>
         <p class="text-sm font-medium text-amber-900 mt-2">
           If you haven't submitted your lineup yet, peeking is a coward's move and brings permanent dishonor to your regiment.
@@ -307,55 +308,87 @@ html_template = f"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- Actual War Inspector (Hidden until unlocked) -->
-      <div id="war-inspector-content" class="hidden">
-        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-slate-100">
-          <div>
-            <div class="flex items-center gap-2">
-              <h2 class="text-base font-semibold text-slate-900">Head-to-Head War Inspector</h2>
-              <span class="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide rounded-full bg-amber-100 text-amber-800">Spoilers Unlocked</span>
+      <!-- Unlocked Spoiler Content -->
+      <div id="war-inspector-content" class="hidden space-y-8">
+        
+        <!-- Top Bar inside Spoiler Zone -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
+          <div class="flex items-center gap-2.5">
+            <h2 class="text-lg font-bold text-slate-900">Classified Troop Intel</h2>
+            <span class="px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide rounded-full bg-amber-100 text-amber-800">Spoilers Unlocked</span>
+          </div>
+          <button id="relock-spoilers-btn" type="button"
+            class="self-start sm:self-auto text-xs font-medium text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 transition cursor-pointer">
+            Hide Spoilers
+          </button>
+        </div>
+
+        <!-- Visualization 1 & 2: Troop Distribution Charts -->
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          
+          <!-- Chart A: Parallel Axis / Troop Allocation Curve -->
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+            <div class="mb-2">
+              <h3 class="text-sm font-semibold text-slate-900">Troop Distribution Profiles (Parallel Axes)</h3>
+              <p class="text-xs text-slate-500">Trace each commander's allocation across Buildings 1–10 (click legend names to toggle or double-click to isolate)</p>
             </div>
-            <p class="text-xs text-slate-500 mt-0.5">Select two players to inspect exact troop allocations across every building battle</p>
+            <div id="parallel-chart" class="w-full h-80"></div>
           </div>
 
-          <!-- Player Selectors & Re-lock Button -->
-          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <select id="player1-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
-            
-            <button id="swap-btn" type="button" title="Swap Players"
-              class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
-              </svg>
-            </button>
+          <!-- Chart B: Stacked Troop Strategy Breakdown -->
+          <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/40">
+            <div class="mb-2">
+              <h3 class="text-sm font-semibold text-slate-900">Troop Share by Building (Stacked Composition)</h3>
+              <p class="text-xs text-slate-500">Side-by-side comparison of where each player concentrated their budget</p>
+            </div>
+            <div id="stacked-chart" class="w-full h-80"></div>
+          </div>
 
-            <select id="player2-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+        </div>
 
-            <button id="relock-spoilers-btn" type="button"
-              class="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 transition">
-              Hide Spoilers
-            </button>
+        <!-- Visualization 3: Head-to-Head War Inspector -->
+        <div class="border border-slate-200 rounded-xl p-5">
+          <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-5 border-b border-slate-100">
+            <div>
+              <h3 class="text-base font-semibold text-slate-900">Head-to-Head War Inspector</h3>
+              <p class="text-xs text-slate-500 mt-0.5">Select two players to inspect exact troop allocations across every building battle</p>
+            </div>
+
+            <!-- Player Selectors -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+              <select id="player1-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+              
+              <button id="swap-btn" type="button" title="Swap Players"
+                class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"></path>
+                </svg>
+              </button>
+
+              <select id="player2-select" class="text-sm font-medium text-slate-800 bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
+            </div>
+          </div>
+
+          <!-- War Outcome Summary Banner -->
+          <div id="war-summary" class="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"></div>
+
+          <!-- N-Building Battle Breakdown Table -->
+          <div class="overflow-x-auto mt-4">
+            <table class="w-full text-sm text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th class="py-2.5 px-3">Building</th>
+                  <th id="th-p1" class="py-2.5 px-3 text-right">Player 1 Troops</th>
+                  <th id="th-p2" class="py-2.5 px-3 text-right">Player 2 Troops</th>
+                  <th class="py-2.5 px-3 text-center">Margin</th>
+                  <th class="py-2.5 px-3 text-right">Battle Winner</th>
+                </tr>
+              </thead>
+              <tbody id="war-battles-body" class="divide-y divide-slate-100"></tbody>
+            </table>
           </div>
         </div>
 
-        <!-- War Outcome Summary Banner -->
-        <div id="war-summary" class="mt-5 p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"></div>
-
-        <!-- N-Building Battle Breakdown Table -->
-        <div class="overflow-x-auto mt-4">
-          <table class="w-full text-sm text-left border-collapse">
-            <thead>
-              <tr class="border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                <th class="py-2.5 px-3">Building</th>
-                <th id="th-p1" class="py-2.5 px-3 text-right">Player 1 Troops</th>
-                <th id="th-p2" class="py-2.5 px-3 text-right">Player 2 Troops</th>
-                <th class="py-2.5 px-3 text-center">Margin</th>
-                <th class="py-2.5 px-3 text-right">Battle Winner</th>
-              </tr>
-            </thead>
-            <tbody id="war-battles-body" class="divide-y divide-slate-100"></tbody>
-          </table>
-        </div>
       </div>
 
     </section>
@@ -383,18 +416,6 @@ html_template = f"""<!DOCTYPE html>
       if (!infoPopover.contains(e.target) && e.target !== infoBtn) {{
         infoPopover.classList.add("hidden");
       }}
-    }});
-
-    // Shame Gate Toggle
-    const shameGate = document.getElementById("shame-gate");
-    const warInspectorContent = document.getElementById("war-inspector-content");
-    document.getElementById("unlock-spoilers-btn").addEventListener("click", () => {{
-      shameGate.classList.add("hidden");
-      warInspectorContent.classList.remove("hidden");
-    }});
-    document.getElementById("relock-spoilers-btn").addEventListener("click", () => {{
-      warInspectorContent.classList.add("hidden");
-      shameGate.classList.remove("hidden");
     }});
 
     // Render Standings Table
@@ -510,6 +531,108 @@ html_template = f"""<!DOCTYPE html>
           tr.classList.add("opacity-35");
         }}
       }});
+    }});
+
+    // Render Plotly Troop Distribution Charts (only called after Shame Gate unlock)
+    let chartsRendered = false;
+    function renderSpoilerCharts() {{
+      const bldgLabels = Array.from({{ length: DATA.num_buildings }}, (_, i) => `B${{i + 1}}`);
+      const palette = [
+        "#4f46e5", "#059669", "#d97706", "#e11d48", "#0284c7",
+        "#7c3aed", "#db2777", "#65a30d", "#ea580c", "#0d9488"
+      ];
+
+      // 1. Parallel-Axis / Allocation Profile Chart
+      const lineTraces = DATA.players.map((player, idx) => ({{
+        x: bldgLabels,
+        y: DATA.lineups[player],
+        mode: "lines+markers",
+        name: player,
+        line: {{ width: 2.5, color: palette[idx % palette.length] }},
+        marker: {{ size: 6 }},
+        hovertemplate: `<b>${{player}}</b><br>%{{x}}: <b>%{{y}}</b> troops<extra></extra>`
+      }}));
+
+      const parallelLayout = {{
+        margin: {{ t: 16, r: 16, b: 36, l: 42 }},
+        paper_bgcolor: "rgba(0,0,0,0)",
+        plot_bgcolor: "#ffffff",
+        font: {{ family: "Inter, sans-serif", size: 11, color: "#475569" }},
+        xaxis: {{
+          showgrid: true,
+          gridcolor: "#cbd5e1",
+          gridwidth: 1,
+          zeroline: false
+        }},
+        yaxis: {{
+          title: "Troops",
+          gridcolor: "#f1f5f9",
+          zeroline: true,
+          zerolinecolor: "#cbd5e1"
+        }},
+        legend: {{
+          orientation: "h",
+          y: -0.18,
+          x: 0
+        }},
+        hovermode: "closest"
+      }};
+
+      Plotly.newPlot("parallel-chart", lineTraces, parallelLayout, {{ responsive: true, displayModeBar: false }});
+
+      // 2. Stacked Strategy Breakdown Bar Chart (one trace per Building)
+      const bldgColors = [
+        "#e0e7ff", "#c7d2fe", "#a5b4fc", "#818cf8", "#6366f1",
+        "#4f46e5", "#4338ca", "#3730a3", "#312e81", "#1e1b4b"
+      ];
+      const reversedPlayers = [...DATA.players].reverse();
+
+      const stackedTraces = Array.from({{ length: DATA.num_buildings }}, (_, bIdx) => ({{
+        y: reversedPlayers,
+        x: reversedPlayers.map(p => DATA.lineups[p][bIdx]),
+        name: `Bldg ${{bIdx + 1}}`,
+        type: "bar",
+        orientation: "h",
+        marker: {{ color: bldgColors[bIdx % bldgColors.length], line: {{ color: "#ffffff", width: 0.5 }} }},
+        hovertemplate: `<b>%{{y}}</b> • Bldg ${{bIdx + 1}}: <b>%{{x}}</b> troops<extra></extra>`
+      }}));
+
+      const stackedLayout = {{
+        barmode: "stack",
+        margin: {{ t: 16, r: 16, b: 36, l: 95 }},
+        paper_bgcolor: "rgba(0,0,0,0)",
+        plot_bgcolor: "#ffffff",
+        font: {{ family: "Inter, sans-serif", size: 11, color: "#475569" }},
+        xaxis: {{ title: "Total Troops Committed", gridcolor: "#f1f5f9" }},
+        yaxis: {{ automargin: true }},
+        legend: {{
+          orientation: "h",
+          y: -0.18,
+          x: 0,
+          traceorder: "normal"
+        }}
+      }};
+
+      Plotly.newPlot("stacked-chart", stackedTraces, stackedLayout, {{ responsive: true, displayModeBar: false }});
+      chartsRendered = true;
+    }}
+
+    // Shame Gate Toggle
+    const shameGate = document.getElementById("shame-gate");
+    const warInspectorContent = document.getElementById("war-inspector-content");
+    document.getElementById("unlock-spoilers-btn").addEventListener("click", () => {{
+      shameGate.classList.add("hidden");
+      warInspectorContent.classList.remove("hidden");
+      if (!chartsRendered) {{
+        renderSpoilerCharts();
+      }} else {{
+        Plotly.Plots.resize("parallel-chart");
+        Plotly.Plots.resize("stacked-chart");
+      }}
+    }});
+    document.getElementById("relock-spoilers-btn").addEventListener("click", () => {{
+      warInspectorContent.classList.add("hidden");
+      shameGate.classList.remove("hidden");
     }});
 
     // Populate Interactive War Inspector Dropdowns
